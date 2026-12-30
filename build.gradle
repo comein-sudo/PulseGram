@@ -16,6 +16,24 @@ repositories {
     google()
 }
 
+def pulsegramSigningProperties = new Properties()
+def pulsegramLocalProperties = rootProject.file('local.properties')
+if (pulsegramLocalProperties.exists()) {
+    pulsegramLocalProperties.withInputStream { pulsegramSigningProperties.load(it) }
+}
+def pulsegramSigningValue = { String name ->
+    System.getenv("PULSEGRAM_${name}") ?: pulsegramSigningProperties.getProperty("PULSEGRAM_${name}", "")
+}
+def pulsegramReleaseSigning = [
+    storeFile: pulsegramSigningValue("RELEASE_KEYSTORE_PATH"),
+    storePassword: pulsegramSigningValue("RELEASE_STORE_PASSWORD"),
+    keyAlias: pulsegramSigningValue("RELEASE_KEY_ALIAS"),
+    keyPassword: pulsegramSigningValue("RELEASE_KEY_PASSWORD")
+]
+ext.pulsegramReleaseSigning = pulsegramReleaseSigning
+ext.pulsegramReleaseSigningEnabled = pulsegramReleaseSigning.values().every { it } &&
+    rootProject.file(pulsegramReleaseSigning.storeFile).isFile()
+
 // Strip JLatexMath fonts we don't ship (transitive AAR assets from
 // io.noties.markwon:ext-latex -> ru.noties:jlatexmath-android, ~764 KB total under
 // assets/org/scilab/forge/jlatexmath/fonts/). Has to live in the APK modules — a

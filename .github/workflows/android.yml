@@ -43,7 +43,9 @@ jobs:
             echo "sdkmanager was not found in $SDK_ROOT/cmdline-tools"
             exit 1
           fi
-          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          set +o pipefail
+          yes | "$SDKMANAGER" --licenses >/dev/null
+          set -o pipefail
           "$SDKMANAGER" --install \
             "platforms;android-36" \
             "build-tools;36.0.0" \
@@ -55,6 +57,30 @@ jobs:
 
       - name: Apply tgcalls Android compatibility patch
         run: bash scripts/apply_tgcalls_android_patch.sh
+
+      - name: Configure release signing
+        shell: bash
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.PULSEGRAM_RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.PULSEGRAM_RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.PULSEGRAM_RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.PULSEGRAM_RELEASE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$RELEASE_KEYSTORE_BASE64" ] && [ -z "$RELEASE_STORE_PASSWORD" ] && [ -z "$RELEASE_KEY_ALIAS" ] && [ -z "$RELEASE_KEY_PASSWORD" ]; then
+            echo "::warning::Release signing secrets are not configured; building an unsigned release APK."
+            exit 0
+          fi
+          if [ -z "$RELEASE_KEYSTORE_BASE64" ] || [ -z "$RELEASE_STORE_PASSWORD" ] || [ -z "$RELEASE_KEY_ALIAS" ] || [ -z "$RELEASE_KEY_PASSWORD" ]; then
+            echo "All four PULSEGRAM_RELEASE_* signing secrets must be configured together."
+            exit 1
+          fi
+          KEYSTORE="$RUNNER_TEMP/pulsegram-release.keystore"
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+          test -s "$KEYSTORE"
+          echo "PULSEGRAM_RELEASE_KEYSTORE_PATH=$KEYSTORE" >> "$GITHUB_ENV"
+          echo "PULSEGRAM_RELEASE_STORE_PASSWORD=$RELEASE_STORE_PASSWORD" >> "$GITHUB_ENV"
+          echo "PULSEGRAM_RELEASE_KEY_ALIAS=$RELEASE_KEY_ALIAS" >> "$GITHUB_ENV"
+          echo "PULSEGRAM_RELEASE_KEY_PASSWORD=$RELEASE_KEY_PASSWORD" >> "$GITHUB_ENV"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -71,6 +97,12 @@ jobs:
             exit 1
           fi
           test -s "$APK"
+          BADGING="$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK")"
+          grep -q "package: name='com.pulsegram.android'" <<< "$BADGING"
+          grep -q "application-label:'Pulsegram'" <<< "$BADGING"
+          if [ -n "${PULSEGRAM_RELEASE_KEYSTORE_PATH:-}" ]; then
+            "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$APK"
+          fi
           echo "APK=$APK" >> "$GITHUB_ENV"
           ls -lh "$APK"
 
